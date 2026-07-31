@@ -1,0 +1,76 @@
+services:
+  postgres:
+    build: ./postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PGUSER:-dba}
+      POSTGRES_PASSWORD: ${PGPASSWORD:?PGPASSWORD must be set in .env}
+      POSTGRES_DB: ${PGUSER:-dba}
+      # FlexiBee expects a cs_CZ.utf8 cluster.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=cs_CZ.utf8"
+      # Name used in the generated certificate.
+      TLS_CN: postgres
+      # md5, not scram-sha-256: FlexiBee's JDBCServer relay (desktop client)
+      # understands only auth methods 0 and 5, and pgbouncer cannot answer an
+      # md5 client challenge from a SCRAM verifier. Both apply to the users
+      # FlexiBee creates per company, which pgbouncer resolves via auth_query.
+      # The connection is TLS-encrypted regardless. Only honoured on a fresh
+      # volume (POSTGRES_HOST_AUTH_METHOD is an initdb-time setting).
+      POSTGRES_HOST_AUTH_METHOD: ${POSTGRES_HOST_AUTH_METHOD:-md5}
+      PG_PASSWORD_ENCRYPTION: ${PG_PASSWORD_ENCRYPTION:-md5}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-dba}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks: [flexibee]
+
+  flexibee:
+    build:
+      context: .
+      args:
+        FLEXIBEE_VERSION: ${FLEXIBEE_VERSION:-2026.4.11}
+    restart: unless-stopped
+    # The JVM needs time to flush and close DB connections; the default 10s
+    # grace period causes a SIGKILL mid-shutdown.
+    stop_grace_period: 90s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Upstream database that pgbouncer proxies to.
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: ${PGUSER:-dba}
+      PGPASSWORD: ${PGPASSWORD:?PGPASSWORD must be set in .env}
+      # pgbouncer must stay on 5435 - that is where FlexiBee looks for its DB.
+      PGBOUNCER_LISTEN_PORT: 5435
+      PGBOUNCER_POOL_MODE: session
+      PGBOUNCER_DEFAULT_POOL_SIZE: ${PGBOUNCER_DEFAULT_POOL_SIZE:-25}
+      # Encrypts the hop to PostgreSQL for every FlexiBee code path.
+      PGBOUNCER_SERVER_TLS_SSLMODE: ${PGBOUNCER_SERVER_TLS_SSLMODE:-require}
+      # md5/trust only - FlexiBee's desktop-client relay cannot do SCRAM.
+      PGBOUNCER_AUTH_TYPE: ${PGBOUNCER_AUTH_TYPE:-md5}
+      FLEXIBEE_PORT: ${FLEXIBEE_PORT:-5434}
+      FLEXIBEE_FORCE_HTTPS: ${FLEXIBEE_FORCE_HTTPS:-redirect}
+    ports:
+      # Deliberately the same number inside and outside the container: FlexiBee
+      # hands desktop clients a JDBC URL containing its own defaultPort, so a
+      # host-side remap would break the client's database relay. Change
+      # FLEXIBEE_PORT to run this stack next to the direct-tls one.
+      - "${FLEXIBEE_BIND:-127.0.0.1}:${FLEXIBEE_PORT:-5434}:${FLEXIBEE_PORT:-5434}"
+    volumes:
+      - flexibee-data:/var/lib/flexibee
+      - flexibee-etc:/etc/flexibee
+    networks: [flexibee]
+
+volumes:
+  postgres-data:
+  flexibee-data:
+  flexibee-etc:
+
+networks:
+  flexibee:

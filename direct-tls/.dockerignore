@@ -1,0 +1,4 @@
+.env
+*.deb
+docker-compose.yml
+postgres/

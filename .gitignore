@@ -1,0 +1,10 @@
+# Contains PGPASSWORD - never commit. Use .env.example as the template.
+.env
+direct-tls/.env
+
+# Downloaded FlexiBee packages
+*.deb
+
+# Generated TLS material
+*.key
+*.crt

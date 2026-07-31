@@ -1,0 +1,74 @@
+services:
+  postgres:
+    build: ./postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PGUSER:-dba}
+      POSTGRES_PASSWORD: ${PGPASSWORD:?PGPASSWORD must be set in .env}
+      POSTGRES_DB: ${PGUSER:-dba}
+      # FlexiBee expects a cs_CZ.utf8 cluster.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=cs_CZ.utf8"
+      # Name used in the generated certificate; must match how clients dial in.
+      TLS_CN: postgres
+      # 1 = TLS for all TCP | 0 = plaintext allowed | pools = TLS mandatory for
+      # PGUSER, plaintext allowed for the per-company users the desktop client's
+      # relay uses. See README.md and postgres/pg-tls-hba.sh.
+      PG_TLS_ENFORCE: ${PG_TLS_ENFORCE:-1}
+      # The role that must never fall back to plaintext in "pools" mode.
+      PG_TLS_STRICT_ROLE: ${PGUSER:-dba}
+      # "pools" mode also needs md5 verifiers: FlexiBee's relay implements only
+      # auth methods 0 and 5 and cannot answer a SCRAM challenge.
+      # POSTGRES_HOST_AUTH_METHOD is an initdb-time setting (fresh volume only).
+      POSTGRES_HOST_AUTH_METHOD: ${POSTGRES_HOST_AUTH_METHOD:-scram-sha-256}
+      PG_PASSWORD_ENCRYPTION: ${PG_PASSWORD_ENCRYPTION:-scram-sha-256}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-dba}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks: [flexibee]
+
+  flexibee:
+    build:
+      context: .
+      args:
+        FLEXIBEE_VERSION: ${FLEXIBEE_VERSION:-2026.4.11}
+        PGJDBC_VERSION: ${PGJDBC_VERSION:-42.7.4}
+    restart: unless-stopped
+    # The JVM needs time to flush and close DB connections; the default 10s
+    # grace period causes a SIGKILL mid-shutdown.
+    stop_grace_period: 90s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: ${PGUSER:-dba}
+      PGPASSWORD: ${PGPASSWORD:?PGPASSWORD must be set in .env}
+      PGSSLMODE: ${PGSSLMODE:-require}
+      # Refuse to run if the database link turns out to be unencrypted.
+      REQUIRE_TLS: ${REQUIRE_TLS:-1}
+      FLEXIBEE_PORT: ${FLEXIBEE_PORT:-5434}
+      FLEXIBEE_FORCE_HTTPS: ${FLEXIBEE_FORCE_HTTPS:-redirect}
+    ports:
+      # Deliberately the same number inside and outside the container: FlexiBee
+      # hands desktop clients a JDBC URL containing its own defaultPort, so a
+      # host-side remap would break the client's database relay. Change
+      # FLEXIBEE_PORT to run this stack next to the pgbouncer one.
+      - "${FLEXIBEE_BIND:-127.0.0.1}:${FLEXIBEE_PORT:-5434}:${FLEXIBEE_PORT:-5434}"
+    volumes:
+      - flexibee-data:/var/lib/flexibee
+      - flexibee-etc:/etc/flexibee
+    networks: [flexibee]
+
+volumes:
+  postgres-data:
+  flexibee-data:
+  flexibee-etc:
+
+networks:
+  flexibee:

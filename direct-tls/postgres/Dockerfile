@@ -1,0 +1,21 @@
+# PostgreSQL for ABRA Flexi, with TLS required on all TCP connections.
+#
+# The stock image only ships en_US.utf8, but FlexiBee expects a cs_CZ.utf8
+# cluster and relies on Czech collation for correct sorting.
+FROM postgres:15-bookworm
+
+RUN set -eux; \
+    localedef -i cs_CZ -c -f UTF-8 -A /usr/share/locale/locale.alias cs_CZ.UTF-8
+
+ENV LANG=cs_CZ.utf8
+
+COPY initdb/10-require-ssl.sh /docker-entrypoint-initdb.d/10-require-ssl.sh
+COPY entrypoint-tls.sh pg-tls-hba.sh /usr/local/bin/
+RUN chmod +x /usr/local/bin/entrypoint-tls.sh /usr/local/bin/pg-tls-hba.sh \
+        /docker-entrypoint-initdb.d/10-require-ssl.sh
+
+ENTRYPOINT ["/usr/local/bin/entrypoint-tls.sh"]
+CMD ["postgres", \
+     "-c", "ssl=on", \
+     "-c", "ssl_cert_file=/etc/postgresql/tls/server.crt", \
+     "-c", "ssl_key_file=/etc/postgresql/tls/server.key"]
