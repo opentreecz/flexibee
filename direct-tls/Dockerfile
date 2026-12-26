@@ -159,7 +159,7 @@ RUN set -eux; \
 
 # The server supplies sslmode=disable even with modern pgjdbc. Use the JDBC
 # service provider interface without changing ABRA's jars or client classpath.
-FROM eclipse-temurin:11-jdk AS jdbc
+FROM eclipse-temurin:25-jdk AS jdbc
 WORKDIR /build
 COPY --from=server /usr/share/flexibee/lib/postgresql-*.jar ./
 COPY RequireTlsDriver.java .
