@@ -15,10 +15,6 @@ jq -s '{
     dist/reports/{pgbouncer,direct-tls}.json > dist/coverage.json
 jq -r '"Shell unit coverage: \(.percent)% (\(.covered_lines)/\(.total_lines) lines)"' dist/coverage.json
 jq -e '(.files | length) == 8 and .percent >= 60' dist/coverage.json >/dev/null
-jq '{schemaVersion: 1, label: "shell coverage", message: "\(.percent)%",
-    color: (if .percent >= 80 then "brightgreen" else "yellowgreen" end)}' \
-    dist/coverage.json > dist/coverage-badge.json
-
 repo=ghcr.io/opentreecz/flexibee
 labels=(--label org.opencontainers.image.source=https://github.com/opentreecz/flexibee
         --label "org.opencontainers.image.revision=${GITHUB_SHA:-$(git rev-parse HEAD)}")

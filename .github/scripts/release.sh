@@ -54,4 +54,4 @@ $(sed 's/^/docker pull /' dist/images.txt)
 EOF
 gh release create "$tag" --target "$GITHUB_SHA" --latest --title "ABRA Flexi $tag" \
     --notes-file dist/notes.md dist/compose*.yml dist/images.tar.gz \
-    dist/coverage*.json dist/reports/*.xml
+    dist/coverage.json dist/reports/*.xml

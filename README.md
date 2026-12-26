@@ -1,7 +1,7 @@
 # ABRA Flexi (FlexiBee) server in Docker, with an external PostgreSQL over TLS
 
 [![CI / CD](https://github.com/opentreecz/flexibee/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/opentreecz/flexibee/actions/workflows/ci.yml)
-[![Shell line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2Fopentreecz%2Fflexibee%2Freleases%2Flatest%2Fdownload%2Fcoverage-badge.json)](https://github.com/opentreecz/flexibee/releases/latest/download/coverage.json)
+[![Shell line coverage](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgithub.com%2Fopentreecz%2Fflexibee%2Freleases%2Flatest%2Fdownload%2Fcoverage.json&query=%24.percent&label=shell%20coverage&suffix=%25)](https://github.com/opentreecz/flexibee/releases/latest/download/coverage.json)
 [![Latest release](https://img.shields.io/github/v/release/opentreecz/flexibee?sort=date)](https://github.com/opentreecz/flexibee/releases/latest)
 
 Two self-contained Compose stacks that run ABRA Flexi Server against PostgreSQL
@@ -131,9 +131,8 @@ minimum of 60%. The Docker smoke tests run separately. Local results are in
 Only the publish job can write packages and releases. It loads the tested
 images, pushes the versioned tags, pulls them back to check their image IDs,
 then updates rolling tags. The GitHub Release links to the run and includes
-both Compose files, the Docker image archive, coverage JSON and Cobertura XML. The workflow uses
-`GITHUB_TOKEN`. For anonymous pulls, the package owner must set the GHCR
-package visibility to **Public** after initial publication.
+both Compose files, the Docker image archive, coverage JSON and Cobertura XML.
+The workflow uses `GITHUB_TOKEN`. The published images are public.
 
 [Dependabot](.github/dependabot.yml) opens weekly PRs for GitHub Actions
 and Docker base images. PostgreSQL major upgrades require a separate data
