@@ -1,5 +1,9 @@
 # ABRA Flexi (FlexiBee) server in Docker, with an external PostgreSQL over TLS
 
+[![CI / CD](https://github.com/opentreecz/flexibee/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/opentreecz/flexibee/actions/workflows/ci.yml)
+[![Shell line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2Fopentreecz%2Fflexibee%2Freleases%2Flatest%2Fdownload%2Fcoverage-badge.json)](https://github.com/opentreecz/flexibee/releases/latest/download/coverage.json)
+[![Latest release](https://img.shields.io/github/v/release/opentreecz/flexibee?sort=date)](https://github.com/opentreecz/flexibee/releases/latest)
+
 Two self-contained Compose stacks that run ABRA Flexi Server against PostgreSQL
 in a **separate container**, with the database link encrypted:
 
@@ -21,19 +25,47 @@ Recent fixes and the reasoning behind the odd-looking bits are in
 
 ## Requirements
 
-- Docker with Compose v2
-- ~1 GB per image, ~250 MB download per build (the FlexiBee `.deb`)
+- Docker with Compose v2 or newer. Published images target Linux x86-64.
+- For local builds: BuildKit, ~1 GB per image and a ~280 MB FlexiBee `.deb` download
 - A FlexiBee licence (the desktop client asks for it on first run)
 - Debian 12 base is mandatory: FlexiBee needs Java 11, which Debian 13 no longer
   ships, and bookworm's PostgreSQL 15 sits inside FlexiBee's supported 13–17 range.
 
 ## Quick start
 
+### Run a published release with Docker Compose
+
+In a **new directory**, download the [latest release](https://github.com/opentreecz/flexibee/releases/latest)
+and generate a database password once. The Compose file pins both images to
+that tested release. For direct TLS, download `compose-direct-tls.yml` instead
+and save it as `compose.yml`.
+
 ```bash
-cp .env.example .env          # then edit PGPASSWORD
-docker compose up -d          # first run builds; expect several minutes
+curl -fL https://github.com/opentreecz/flexibee/releases/latest/download/compose.yml -o compose.yml
+umask 077
+printf 'PGPASSWORD=%s\n' "$(openssl rand -hex 32)" > .env
+docker compose up -d
 docker compose logs -f flexibee
 ```
+
+To upgrade, download the new Compose file into the same directory and run
+`docker compose up -d` again. Keep the existing `.env` and volumes.
+
+For offline use, download `images.tar.gz` and the matching Compose file from
+the **same release**. Run `docker load -i images.tar.gz` before
+`docker compose up -d --pull never`.
+
+### Build locally with Docker Compose
+
+From a checkout of this repository, in the root or `direct-tls/`:
+
+```bash
+cp .env.example .env          # then edit PGPASSWORD
+docker compose up -d --build
+docker compose logs -f flexibee
+```
+
+### Connect
 
 Wait for `[entrypoint] supervising`, then start the desktop client and connect to
 `127.0.0.1:5434` (or the host's address if you set `FLEXIBEE_BIND=0.0.0.0`).
@@ -46,7 +78,66 @@ On a fresh database you must, in this order:
 
 The web UI / REST API is on the same port: `https://127.0.0.1:5434/`.
 
-For the direct-tls variant, the same commands from inside `direct-tls/`.
+### Run the pgbouncer images with Docker directly
+
+For a fresh installation, keep the same password for both containers and
+save it for later recreation. The database is reachable only on the Docker
+network. The app waits for it to start.
+
+```bash
+export PGPASSWORD="$(openssl rand -hex 32)"
+docker network create flexibee
+docker run -d --name flexibee-db --network flexibee --network-alias postgres \
+  -e POSTGRES_USER=dba -e POSTGRES_PASSWORD="$PGPASSWORD" \
+  -e POSTGRES_INITDB_ARGS="--encoding=UTF8 --locale=cs_CZ.utf8" \
+  -e POSTGRES_HOST_AUTH_METHOD=md5 -e PG_PASSWORD_ENCRYPTION=md5 \
+  -v flexibee-postgres:/var/lib/postgresql/data \
+  ghcr.io/opentreecz/flexibee:latest-postgres
+docker run -d --name flexibee --network flexibee --stop-timeout 90 \
+  -e PGPASSWORD -p 127.0.0.1:5434:5434 \
+  -v flexibee-data:/var/lib/flexibee -v flexibee-etc:/etc/flexibee \
+  ghcr.io/opentreecz/flexibee:latest
+docker logs -f flexibee
+```
+
+## Images, tests and automated releases
+
+[GitHub Actions](.github/workflows/ci.yml) tests pull requests and publishes
+on successful pushes to `main`, every Monday at **04:17 UTC**, and manual
+runs on `main`. Weekly builds pick up new ABRA releases even without a Git
+commit. Each Git tag uses the installed package version and workflow run
+number, for example `v2026.8.5-r1`. A new build of the same upstream version
+gets its own tag.
+
+| `ghcr.io/opentreecz/flexibee` | Rolling tag | Example release tag |
+|---|---|---|
+| pgbouncer app | `latest` | `v2026.8.5-r1` |
+| pgbouncer database | `latest-postgres` | `v2026.8.5-r1-postgres` |
+| direct TLS app | `latest-direct-tls` | `v2026.8.5-r1-direct-tls` |
+| direct TLS database | `latest-direct-tls-postgres` | `v2026.8.5-r1-direct-tls-postgres` |
+
+Run `bash tests/ci.sh` from the repository root with Bash, ShellCheck,
+Docker BuildKit, Compose, jq, OpenSSL and curl. It checks shell syntax,
+tests configuration, database bootstrap and TLS policy, builds all four
+images, then runs the release Compose files with temporary databases.
+Both stacks must serve HTTPS, have a valid central schema and encrypted
+database sessions, and shut down cleanly.
+
+The coverage badge shows the latest release's **Bash unit-test line coverage**.
+kcov measures the eight entrypoint and PostgreSQL scripts, with a combined
+minimum of 60%. The Docker smoke tests run separately. Local results are in
+`dist/coverage.json` and `dist/reports/`.
+
+Only the publish job can write packages and releases. It loads the tested
+images, pushes the versioned tags, pulls them back to check their image IDs,
+then updates rolling tags. The GitHub Release links to the run and includes
+both Compose files, the Docker image archive, coverage JSON and Cobertura XML. The workflow uses
+`GITHUB_TOKEN`. For anonymous pulls, the package owner must set the GHCR
+package visibility to **Public** after initial publication.
+
+[Dependabot](.github/dependabot.yml) opens weekly PRs for GitHub Actions
+and Docker base images. PostgreSQL major upgrades require a separate data
+migration. FlexiBee itself follows the vendor download at build time.
 
 ## Ports
 
@@ -71,7 +162,8 @@ Everything lives in `.env` (never committed; `.env.example` is the template).
 | variable | default | meaning |
 |---|---|---|
 | `PGUSER` / `PGPASSWORD` | `dba` / — | database role FlexiBee and the bootstrap use; **required** |
-| `FLEXIBEE_VERSION` | `2026.4.11` | pinned release; must match your installed desktop client, see [Version matching](#version-matching) |
+| `FLEXIBEE_VERSION` | `latest` | check ABRA on each build, or pin a release such as `2026.8.5` for [version matching](#version-matching) |
+| `FLEXIBEE_DEB_URL` | empty (automatic) | optional HTTP(S) package URL; takes precedence over `FLEXIBEE_VERSION` |
 | `FLEXIBEE_PORT` | `5434` | container and host port, see above |
 | `FLEXIBEE_BIND` | `127.0.0.1` | host interface to publish on; use `0.0.0.0` to expose on the network |
 | `FLEXIBEE_FORCE_HTTPS` | `redirect` | `no` \| `redirect` \| `yes` |
@@ -93,9 +185,9 @@ Everything lives in `.env` (never committed; `.env.example` is the template).
 
 | variable | default | meaning |
 |---|---|---|
-| `PGJDBC_VERSION` | `42.7.4` | replaces FlexiBee's bundled pgjdbc 42.2.4, which never requests TLS. Empty = keep the original (plaintext only, then set `REQUIRE_TLS=0`) |
+| `PGJDBC_VERSION` | `42.7.4` | minimum pgjdbc for legacy packages; newer bundled drivers are kept. Empty = always use the bundled driver |
 | `PGSSLMODE` | `require` | for the entrypoint's own `psql` calls |
-| `REQUIRE_TLS` | `1` | refuse to run if FlexiBee's connections turn out unencrypted |
+| `REQUIRE_TLS` | `1` | require TLS in server JDBC URLs and check the resulting database sessions |
 | `PG_TLS_ENFORCE` | `1` | TLS policy in `pg_hba.conf`: `1` all TCP, `pools` all except the relay's per-company users, `0` none. See [TLS modes in direct-tls](#tls-modes-in-direct-tls) |
 | `PG_TLS_STRICT_ROLE` | `PGUSER` | the role that must never fall back to plaintext in `pools` mode |
 | `POSTGRES_HOST_AUTH_METHOD` | `scram-sha-256` | initdb-time only; must be `md5` for `pools` |
@@ -128,7 +220,8 @@ Set as `ENV` in the Dockerfiles, override in Compose only if you know why.
 ### FlexiBee reaches the database over two different code paths
 
 1. **Its own connection pools** (REST API, Hibernate, restore, upgrades) use
-   pgjdbc. These negotiate TLS if the driver supports it.
+   pgjdbc. In direct-tls, the [server JDBC adapter](direct-tls/RequireTlsDriver.java)
+   corrects FlexiBee's explicit `sslmode=disable` when `REQUIRE_TLS=1`.
 2. **The desktop client's SQL** is *relayed by FlexiBee itself*:
    `cz.winstrom.net.server.tcp.JDBCServer` accepts the client on port 5434 and
    forwards the PostgreSQL wire protocol to the database over a plain
@@ -283,12 +376,35 @@ docker compose down -v                     # DELETE the databases and the server
 docker exec flexibee-flexibee-1 sh -c 'DISABLE_DB=1 /etc/init.d/flexibee status'
 ```
 
-Upgrading FlexiBee: bump `FLEXIBEE_VERSION` in `.env`, then
-`docker compose build flexibee && docker compose up -d`. Company databases are
-upgraded automatically on start (`Starting companies upgrade`).
-
 Toggling TLS enforcement in direct-tls: set `PG_TLS_ENFORCE` (and `REQUIRE_TLS`)
 in `direct-tls/.env`, then `docker compose up -d`. No volume recreation needed.
+
+### Upgrading FlexiBee
+
+For prebuilt images, follow the [published release instructions](#run-a-published-release-with-docker-compose).
+The following build settings apply to a local checkout.
+
+Both stacks default to `FLEXIBEE_VERSION=latest`. If you already have a `.env`,
+replace any old version pin with `latest` and leave `FLEXIBEE_DEB_URL` empty.
+From the chosen stack's directory, build and start the updated image:
+
+```bash
+docker compose build flexibee
+docker compose up -d
+docker compose exec flexibee dpkg-query -W flexibee
+```
+
+Each build (including standalone `docker build .`) checks the
+[Debian server package](https://www.flexibee.eu/download/latest/deb/) linked
+from [ABRA's download page](https://flexibee.eu/download). BuildKit reuses the
+installation layer when the package is unchanged. No `--no-cache` is needed.
+Restarting an existing container does not check for updates. Company databases
+are upgraded automatically on server startup (`Starting companies upgrade`).
+
+To stay on a specific release, set `FLEXIBEE_VERSION=2026.8.5` in `.env` or use
+`docker build --build-arg FLEXIBEE_VERSION=2026.8.5 .`. The build derives the
+release series (`2026.8`) from the pin. Set `FLEXIBEE_DEB_URL` only to override
+the package location.
 
 ### Version matching
 
@@ -299,8 +415,8 @@ client downloads the server's jars into `~/.winstrom/cache` and restarts itself:
 Client version '2026.4.11' is different from server '2026.4.10' => Downloading jars from server.
 ```
 
-Harmless but slow on every launch — keep `FLEXIBEE_VERSION` equal to your
-installed `flexibee` client package.
+To avoid this delay, update the desktop client alongside the server or pin
+`FLEXIBEE_VERSION` to the installed client release.
 
 ### Backups
 
@@ -320,7 +436,7 @@ which produces the file that the `PUT /c/<db>/restore` endpoint consumes.
 | pgbouncer: `no such user: <name>` / client: `password authentication failed` | `auth_query` missing or `auth_user` cannot read `pg_shadow` | keep `PGBOUNCER_AUTH_QUERY` set; `PGUSER` must be the bootstrap superuser |
 | flexibee: `JDBCServer: Unexpected response (authentication method)` with pgbouncer in place | SCRAM offered to the relay | `PGBOUNCER_AUTH_TYPE=md5`, and md5 verifiers (`PG_PASSWORD_ENCRYPTION=md5`, fresh volume for `POSTGRES_HOST_AUTH_METHOD=md5`) |
 | `database "centralServer" does not exist` / `relation "dbversion" does not exist` | central bootstrap did not run | check the entrypoint log; the role in `PGUSER` needs `CREATEDB` |
-| entrypoint dies with `only N/M FlexiBee database connections are encrypted` | `REQUIRE_TLS=1` and the driver did not negotiate TLS | keep `PGJDBC_VERSION` at 42.7.x; the bundled 42.2.4 never requests TLS |
+| direct-tls: `no encryption` during startup or `only N/M FlexiBee database connections are encrypted` | the server's JDBC connections did not negotiate TLS | rebuild with the server JDBC adapter, keep `REQUIRE_TLS=1` and check that PostgreSQL has SSL enabled |
 | container takes 90 s to stop, restore left half-finished | old image without `procps` / the direct-signal shutdown | rebuild the image |
 | second stack fails to bind port 5434 | both variants publish the same port | set a different `FLEXIBEE_PORT` |
 | postgres: `initdb: could not find suitable text search configuration for locale "cs_CZ.utf8"` | cosmetic; PostgreSQL has no Czech FTS config and falls back to `simple` | ignore |

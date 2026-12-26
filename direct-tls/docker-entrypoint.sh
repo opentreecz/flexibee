@@ -62,11 +62,10 @@ shutdown() {
         fi
     fi
 
-    [ -n "$TAIL_PID" ] && kill "$TAIL_PID" 2>/dev/null || true
+    if [ -n "$TAIL_PID" ]; then kill "$TAIL_PID" 2>/dev/null || true; fi
     log "shutdown complete"
     exit 0
 }
-trap shutdown TERM INT
 
 # ------------------------------------------------------------------ config --
 render_flexibee_config() {
@@ -156,9 +155,9 @@ bootstrap_schema() {
         return
     fi
 
-    local jar
-    jar="$(ls /usr/share/flexibee/lib/winstrom-sql-*.jar 2>/dev/null | head -1)"
-    [ -n "$jar" ] || die "cannot find winstrom-sql jar to bootstrap the central schema"
+    local jars=(/usr/share/flexibee/lib/winstrom-sql-*.jar)
+    local jar="${jars[0]}"
+    [ -f "$jar" ] || die "cannot find winstrom-sql jar to bootstrap the central schema"
 
     # FlexiBee derives DB_VERSION at runtime as the highest csupgradeN.sql in the
     # jar; mirror that rather than hardcoding a version.
@@ -248,7 +247,7 @@ supervise() {
     done
 
     log "flexibee-server died - exiting"
-    [ -n "$TAIL_PID" ] && kill "$TAIL_PID" 2>/dev/null || true
+    if [ -n "$TAIL_PID" ]; then kill "$TAIL_PID" 2>/dev/null || true; fi
     return 1
 }
 
@@ -265,6 +264,8 @@ main() {
     supervise
 }
 
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+trap shutdown TERM INT
 case "${1:-run}" in
     run) main ;;
     *)   exec "$@" ;;

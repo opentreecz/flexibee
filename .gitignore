@@ -8,3 +8,7 @@ direct-tls/.env
 # Generated TLS material
 *.key
 *.crt
+
+# Local analysis, test reports and release artifacts
+/graphify-out/
+/dist/

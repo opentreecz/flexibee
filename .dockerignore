@@ -1,5 +1,9 @@
 .env
+**/.env
 .git
+.github
+graphify-out/
+dist/
 *.deb
 docker-compose.yml
 postgres/

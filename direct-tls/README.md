@@ -45,9 +45,21 @@ setting, so going to or from `md5` needs a fresh postgres volume.
 
 ## Quick start
 
+To run a tested release without building, start in a new directory:
+
+```bash
+curl -fL https://github.com/opentreecz/flexibee/releases/latest/download/compose-direct-tls.yml -o compose.yml
+umask 077
+printf 'PGPASSWORD=%s\n' "$(openssl rand -hex 32)" > .env
+docker compose up -d
+docker compose logs -f flexibee
+```
+
+To build the latest ABRA release locally from `direct-tls/`:
+
 ```bash
 cp .env.example .env          # then edit PGPASSWORD
-docker compose up -d
+docker compose up -d --build
 docker compose logs -f flexibee
 ```
 
@@ -55,21 +67,22 @@ Expect:
 
 ```
 [entrypoint] postgres reachable, psql connection is TLS-encrypted
-[entrypoint] central schema initialised at version 31
+[entrypoint] central schema initialised at version 33
 [entrypoint] TLS confirmed: 3/3 FlexiBee database connections encrypted
 [entrypoint] supervising flexibee=<pid>
 ```
 
 ## Specifics of this variant
 
-- **pgjdbc is upgraded** to `PGJDBC_VERSION` (42.7.4, sha256-pinned). FlexiBee
-  bundles 42.2.4, which never requests TLS, so a TLS-only server rejects it with
-  `no encryption`. FlexiBee builds its JDBC URL itself and exposes no
-  `ssl`/`sslmode` setting, so upgrading the driver is the only way to encrypt the
-  link without inserting a proxy. Set `PGJDBC_VERSION=` (empty) to keep the
-  original driver — then the link is plaintext and `REQUIRE_TLS` must be `0`.
-- **`REQUIRE_TLS=1`** makes the entrypoint refuse to run unless every FlexiBee
-  database connection it can see is encrypted, instead of quietly degrading.
+- **`REQUIRE_TLS=1`** registers a [server-side JDBC adapter](RequireTlsDriver.java).
+  FlexiBee 2026.8.5 explicitly sets `sslmode=disable` in its JDBC URLs, overriding
+  the driver's defaults. The adapter requests `sslmode=require` and preserves
+  stronger URL settings. The entrypoint checks the resulting database sessions.
+  `REQUIRE_TLS=0` leaves the original driver in control. This setting does not
+  change the desktop client's separate relay.
+- **`PGJDBC_VERSION`** is a minimum for legacy packages. The build upgrades
+  older drivers to the checksum-pinned 42.7.4 and keeps newer drivers such as
+  42.7.12 in FlexiBee 2026.8.5. Set `PGJDBC_VERSION=` to skip the upgrade.
 - **`PG_TLS_ENFORCE`** rewrites `pg_hba.conf` (`host` → `hostssl` plus an
   explicit `hostnossl all all all reject`). It is re-applied on every start, so
   it can be toggled without recreating the volume.

@@ -9,6 +9,11 @@ result.
 
 ### Added
 
+- GitHub Actions tests both stacks on pull requests and publishes tested
+  images to GHCR on `main`, weekly and on manual runs. Each GitHub Release
+  includes a versioned Git tag, pinned Compose files, CI/CD results and shell
+  coverage reports. Dependabot checks Actions and Docker images weekly.
+
 - **`PG_TLS_ENFORCE=pools` (direct-tls)** — a third TLS mode that lets the
   desktop client work without dropping TLS for everything. FlexiBee's own pools
   authenticate as `PGUSER`, the JDBC relay always authenticates as a per-company
@@ -58,6 +63,11 @@ result.
 
 ### Fixed
 
+- **Direct TLS on FlexiBee 2026.8.5.** The server requested `sslmode=disable`
+  even with the current JDBC driver. The server-only adapter requires TLS by
+  default, and the build keeps newer bundled drivers instead of downgrading
+  them. The smoke test checks live PostgreSQL sessions for encryption.
+
 - **Graceful shutdown never worked.** `/etc/init.d/flexibee stop` only kills the
   JVM if `WinStrom_detectRunning()` confirms it is alive, and that helper shells
   out to `ps <pid>` — absent from Debian slim images. The stop was therefore a
@@ -97,10 +107,10 @@ result.
   rules. Verified: toggling the mode across a restart changes the rules, plaintext
   and TLS behave accordingly, and existing data survives.
 
-- **Version pin bumped to 2026.4.11** in both `.env`/`.env.example` and as the
-  Dockerfile/Compose fallbacks. A client newer than the server re-downloads the
-  server's jars on every launch
-  (`Client version '2026.4.11' is different from server '2026.4.10' => Downloading jars from server`).
+- **Both stacks now default to `FLEXIBEE_VERSION=latest`.** BuildKit checks
+  ABRA's Debian server download on each build, so a cached install no longer
+  hides new releases. Set `FLEXIBEE_VERSION` to a specific release to match a
+  desktop client, or use `FLEXIBEE_DEB_URL` to override the package URL.
 
 ### Documented
 

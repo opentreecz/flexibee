@@ -32,7 +32,8 @@ services:
     build:
       context: .
       args:
-        FLEXIBEE_VERSION: ${FLEXIBEE_VERSION:-2026.4.11}
+        FLEXIBEE_VERSION: ${FLEXIBEE_VERSION:-latest}
+        FLEXIBEE_DEB_URL: ${FLEXIBEE_DEB_URL:-}
     restart: unless-stopped
     # The JVM needs time to flush and close DB connections; the default 10s
     # grace period causes a SIGKILL mid-shutdown.

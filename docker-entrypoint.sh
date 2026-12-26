@@ -75,11 +75,10 @@ shutdown() {
         kill -TERM "$PGBOUNCER_PID" 2>/dev/null || true
     fi
 
-    [ -n "$TAIL_PID" ] && kill "$TAIL_PID" 2>/dev/null || true
+    if [ -n "$TAIL_PID" ]; then kill "$TAIL_PID" 2>/dev/null || true; fi
     log "shutdown complete"
     exit 0
 }
-trap shutdown TERM INT
 
 # ------------------------------------------------------------------ config --
 render_pgbouncer_config() {
@@ -224,9 +223,9 @@ bootstrap_schema() {
         return
     fi
 
-    local jar
-    jar="$(ls /usr/share/flexibee/lib/winstrom-sql-*.jar 2>/dev/null | head -1)"
-    [ -n "$jar" ] || die "cannot find winstrom-sql jar to bootstrap the central schema"
+    local jars=(/usr/share/flexibee/lib/winstrom-sql-*.jar)
+    local jar="${jars[0]}"
+    [ -f "$jar" ] || die "cannot find winstrom-sql jar to bootstrap the central schema"
 
     # DB_VERSION is derived at runtime by FlexiBee as the highest csupgradeN.sql
     # present in the jar; mirror that instead of hardcoding a version.
@@ -313,7 +312,7 @@ supervise() {
         sleep 5
     done
 
-    [ -n "$TAIL_PID" ] && kill "$TAIL_PID" 2>/dev/null || true
+    if [ -n "$TAIL_PID" ]; then kill "$TAIL_PID" 2>/dev/null || true; fi
     return "${shutdown_code:-1}"
 }
 
@@ -331,6 +330,8 @@ main() {
     supervise
 }
 
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+trap shutdown TERM INT
 case "${1:-run}" in
     run)   main ;;
     bash|sh) exec "$@" ;;

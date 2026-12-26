@@ -1,0 +1,6 @@
+**
+!docker-entrypoint.sh
+!direct-tls/docker-entrypoint.sh
+!postgres/**/*.sh
+!direct-tls/postgres/**/*.sh
+!tests/unit.sh

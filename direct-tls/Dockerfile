@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # ABRA Flexi (FlexiBee) server, connecting directly to an external PostgreSQL
 # over TLS. No connection proxy of any kind is installed.
 #
@@ -5,8 +6,8 @@
 # IMPORTANT - TLS covers the REST/API paths only, NOT the desktop client.
 #
 # FlexiBee reaches the database over two different code paths:
-#   1. Its own connection pools (REST API, Hibernate) use pgjdbc. With the
-#      driver upgrade below these negotiate TLS correctly.
+#   1. Its own connection pools (REST API, Hibernate) use pgjdbc. The JDBC
+#      adapter below requires TLS on these connections by default.
 #   2. The ABRA Flexi *desktop client* is handed a JDBC URL pointing back at
 #      FlexiBee's own port 5434. FlexiBee then relays the PostgreSQL wire
 #      protocol to the database itself, in cz.winstrom.net.server.tcp.JDBCServer,
@@ -45,20 +46,22 @@
 #
 # Debian 12 (bookworm) is required: FlexiBee needs Java 11, which Debian 13 no
 # longer ships, and bookworm's PostgreSQL 15 is inside FlexiBee's 13-17 range.
-FROM debian:bookworm-slim
+
+# Remote ADD rechecks the package on each build, unlike a cached RUN curl.
+# Mount it only during installation so the .deb stays out of the final image.
+FROM scratch AS flexibee-package
+ARG FLEXIBEE_VERSION=latest
+ARG FLEXIBEE_DEB_URL
+# "latest" leaves PIN empty; a pin like 2026.8.5 lives under series 2026.8.
+ARG PIN=${FLEXIBEE_VERSION#latest}
+ARG PIN_URL=${PIN:+https://download.flexibee.eu/download/${PIN%.*}/${PIN}/flexibee_${PIN}_all.deb}
+ADD --chmod=0644 ${FLEXIBEE_DEB_URL:-${PIN_URL:-https://www.flexibee.eu/download/latest/deb/}} /flexibee.deb
+
+FROM debian:bookworm-slim AS server
 
 ARG DEBIAN_FRONTEND=noninteractive
-# Pin the FlexiBee release so builds are reproducible. Override with
-#   --build-arg FLEXIBEE_DEB_URL=https://www.flexibee.eu/download/latest/deb/
-ARG FLEXIBEE_VERSION=2026.4.11
-ARG FLEXIBEE_DEB_URL=https://download.flexibee.eu/download/2026.4/${FLEXIBEE_VERSION}/flexibee_${FLEXIBEE_VERSION}_all.deb
 
-# FlexiBee bundles pgjdbc 42.2.4, which never requests TLS, so a TLS-only
-# PostgreSQL rejects it with 'no encryption'. FlexiBee builds its JDBC URL
-# itself and exposes no ssl/sslmode setting, so the only way to get an
-# encrypted link without inserting a proxy is to upgrade this driver: 42.7.x
-# defaults to sslmode=prefer and negotiates TLS on the same URL.
-# Set to an empty string to keep FlexiBee's original driver (plaintext only).
+# Minimum pgjdbc for older FlexiBee releases. Keep newer bundled drivers.
 ARG PGJDBC_VERSION=42.7.4
 ARG PGJDBC_SHA256=188976721ead8e8627eb6d8389d500dccc0c9bebd885268a3047180274a6031e
 
@@ -124,35 +127,52 @@ RUN set -eux; \
 # 4) FlexiBee itself. DISABLE_DB=1 is honoured by the postinst and by
 #    /etc/init.d/flexibee: it skips creating and starting a local cluster,
 #    since the database is external.
-RUN set -eux; \
+RUN --mount=from=flexibee-package,source=/flexibee.deb,target=/tmp/flexibee.deb \
+    set -eux; \
     echo 'winstrom winstrom/local-network select network' | debconf-set-selections; \
     echo 'winstrom winstrom/server-client select server'  | debconf-set-selections; \
     export DISABLE_DB=1; \
-    curl -fsSL -o /tmp/flexibee.deb "${FLEXIBEE_DEB_URL}"; \
     apt-get update; \
     apt-get install -y --no-install-recommends /tmp/flexibee.deb; \
-    rm -f /tmp/flexibee.deb; \
+    dpkg-query -W flexibee; \
     rm -rf /var/lib/apt/lists/*; \
     # Fail the build if a server slipped back in as somebody's dependency.
     ! command -v postgres; \
     ! command -v initdb
 
-# 5) Upgrade the PostgreSQL JDBC driver so TLS is negotiated (see ARG above).
+# 5) Upgrade legacy pgjdbc only (see ARG above).
 #    FlexiBee builds its server classpath from lib/server.txt, so that list is
 #    updated alongside the jar.
 RUN set -eux; \
-    if [ -n "${PGJDBC_VERSION}" ]; then \
-        old="$(ls /usr/share/flexibee/lib/postgresql-*.jar | head -1)"; \
+    set -- /usr/share/flexibee/lib/postgresql-*.jar; \
+    test "$#" -eq 1; test -f "$1"; \
+    old="$1"; bundled="${old##*/postgresql-}"; \
+    if [ -n "${PGJDBC_VERSION}" ] && dpkg --compare-versions "${bundled%.jar}" lt "$PGJDBC_VERSION"; then \
         new="/usr/share/flexibee/lib/postgresql-${PGJDBC_VERSION}.jar"; \
         curl -fsSL -o "$new" \
             "https://repo1.maven.org/maven2/org/postgresql/postgresql/${PGJDBC_VERSION}/postgresql-${PGJDBC_VERSION}.jar"; \
         echo "${PGJDBC_SHA256}  ${new}" | sha256sum -c -; \
-        if [ "$old" != "$new" ]; then \
-            sed -i "s|^$(basename "$old")$|$(basename "$new")|" /usr/share/flexibee/lib/server.txt; \
-            rm -f "$old"; \
-        fi; \
+        sed -i "s|^$(basename "$old")$|$(basename "$new")|" /usr/share/flexibee/lib/server.txt; \
+        rm -f "$old"; \
         grep -qx "$(basename "$new")" /usr/share/flexibee/lib/server.txt; \
     fi
+
+# The server supplies sslmode=disable even with modern pgjdbc. Use the JDBC
+# service provider interface without changing ABRA's jars or client classpath.
+FROM eclipse-temurin:11-jdk AS jdbc
+WORKDIR /build
+COPY --from=server /usr/share/flexibee/lib/postgresql-*.jar ./
+COPY RequireTlsDriver.java .
+RUN set -eux; \
+    mkdir -p classes/META-INF/services; \
+    javac -cp '*' -d classes RequireTlsDriver.java; \
+    echo cz.opentree.flexibee.RequireTlsDriver > classes/META-INF/services/java.sql.Driver; \
+    jar cf require-tls.jar -C classes .
+
+FROM server
+COPY --from=jdbc /build/require-tls.jar /usr/share/flexibee/lib/
+RUN sed -i '/^postgresql-.*\.jar$/i require-tls.jar' /usr/share/flexibee/lib/server.txt && \
+    grep -Fxq require-tls.jar /usr/share/flexibee/lib/server.txt
 
 # 6) FlexiBee's start script hardcodes its FIFO and PID file under /var/run, so
 #    the server runs as root - the package's own default, since it refers to a

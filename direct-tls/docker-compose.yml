@@ -35,8 +35,9 @@ services:
     build:
       context: .
       args:
-        FLEXIBEE_VERSION: ${FLEXIBEE_VERSION:-2026.4.11}
-        PGJDBC_VERSION: ${PGJDBC_VERSION:-42.7.4}
+        FLEXIBEE_VERSION: ${FLEXIBEE_VERSION:-latest}
+        FLEXIBEE_DEB_URL: ${FLEXIBEE_DEB_URL:-}
+        PGJDBC_VERSION: ${PGJDBC_VERSION-42.7.4}
     restart: unless-stopped
     # The JVM needs time to flush and close DB connections; the default 10s
     # grace period causes a SIGKILL mid-shutdown.

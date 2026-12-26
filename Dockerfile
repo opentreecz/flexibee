@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # ABRA Flexi (FlexiBee) server + pgbouncer PostgreSQL proxy.
 #
 # FlexiBee expects its PostgreSQL cluster on localhost:5435 (see
@@ -35,13 +36,20 @@
 # if the server is down at that moment you get 'peer not authenticated'
 # instead, which is a dead port, not a certificate problem.
 # ---------------------------------------------------------------------------
+
+# Remote ADD rechecks the package on each build, unlike a cached RUN curl.
+# Mount it only during installation so the .deb stays out of the final image.
+FROM scratch AS flexibee-package
+ARG FLEXIBEE_VERSION=latest
+ARG FLEXIBEE_DEB_URL
+# "latest" leaves PIN empty; a pin like 2026.8.5 lives under series 2026.8.
+ARG PIN=${FLEXIBEE_VERSION#latest}
+ARG PIN_URL=${PIN:+https://download.flexibee.eu/download/${PIN%.*}/${PIN}/flexibee_${PIN}_all.deb}
+ADD --chmod=0644 ${FLEXIBEE_DEB_URL:-${PIN_URL:-https://www.flexibee.eu/download/latest/deb/}} /flexibee.deb
+
 FROM debian:bookworm-slim
 
 ARG DEBIAN_FRONTEND=noninteractive
-# Pin the FlexiBee release so image builds are reproducible. Override with
-#   --build-arg FLEXIBEE_DEB_URL=https://www.flexibee.eu/download/latest/deb/
-ARG FLEXIBEE_VERSION=2026.4.11
-ARG FLEXIBEE_DEB_URL=https://download.flexibee.eu/download/2026.4/${FLEXIBEE_VERSION}/flexibee_${FLEXIBEE_VERSION}_all.deb
 
 # 1) Base tooling, Czech locale (FlexiBee requires cs_CZ.utf8 for its data).
 #    procps: /usr/share/flexibee/bin/functions detects a running server with
@@ -106,14 +114,14 @@ RUN set -eux; \
 #    DISABLE_DB=1 is honoured by both postinst and /etc/init.d/flexibee: it
 #    stops the package from creating and starting a local PostgreSQL cluster,
 #    which is what lets pgbouncer own port 5435 instead.
-RUN set -eux; \
+RUN --mount=from=flexibee-package,source=/flexibee.deb,target=/tmp/flexibee.deb \
+    set -eux; \
     echo 'winstrom winstrom/local-network select network' | debconf-set-selections; \
     echo 'winstrom winstrom/server-client select server'  | debconf-set-selections; \
     export DISABLE_DB=1; \
-    curl -fsSL -o /tmp/flexibee.deb "${FLEXIBEE_DEB_URL}"; \
     apt-get update; \
     apt-get install -y --no-install-recommends /tmp/flexibee.deb; \
-    rm -f /tmp/flexibee.deb; \
+    dpkg-query -W flexibee; \
     rm -rf /var/lib/apt/lists/*; \
     # Fail the build if a server slipped back in as somebody's dependency.
     ! command -v postgres; \

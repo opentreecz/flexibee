@@ -1,0 +1,26 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /postgres
+      - /direct-tls
+      - /direct-tls/postgres
+      - /tests
+    schedule:
+      interval: weekly
+    ignore:
+      # Existing data volumes need an explicit migration between PG majors.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+    groups:
+      docker:
+        patterns: ["*"]
